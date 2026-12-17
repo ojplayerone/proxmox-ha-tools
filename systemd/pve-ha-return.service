@@ -1,0 +1,15 @@
+[Unit]
+Description=Bring pinned HA resources home after boot (proxmox-ha-tools)
+Documentation=https://github.com/ojplayerone/proxmox-ha-tools
+After=pve-cluster.service pve-ha-lrm.service
+Wants=pve-ha-lrm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pve-ha-return --apply
+# It waits for the cluster (up to RETURN_TIMEOUT), so don't hold up the boot.
+TimeoutStartSec=0
+RemainAfterExit=no
+
+[Install]
+WantedBy=multi-user.target

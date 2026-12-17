@@ -1,0 +1,2 @@
+#!/bin/bash
+echo "apt-get ${MOCK_ON:+[$MOCK_ON] }$*" >>"$MOCK_DIR/calls"

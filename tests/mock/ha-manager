@@ -1,0 +1,10 @@
+#!/bin/bash
+# Fake ha-manager: state lives in $MOCK_DIR/ha; a relocate rewrites that resource's line.
+case "$1" in
+  status) cat "$MOCK_DIR/ha" ;;
+  crm-command)
+    echo "ha-manager $*" >>"$MOCK_DIR/calls"
+    [[ "$2" == relocate ]] || exit 0
+    awk -v s="$3" -v t="$4" '$1 == "service" && $2 == s { print "service " s " (" t ", started)"; next } { print }' \
+      "$MOCK_DIR/ha" >"$MOCK_DIR/ha.new" && mv "$MOCK_DIR/ha.new" "$MOCK_DIR/ha" ;;
+esac

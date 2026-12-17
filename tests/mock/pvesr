@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "JobID      Enabled    Target           LastSync             NextSync   Duration  FailCount State"
+cat "$MOCK_DIR/pvesr" 2>/dev/null

@@ -1,0 +1,2 @@
+#!/bin/bash
+case "$1" in status) cat "$MOCK_DIR/pvecm-status" ;; nodes) cat "$MOCK_DIR/pvecm-nodes" ;; esac

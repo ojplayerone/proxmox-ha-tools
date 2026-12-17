@@ -1,0 +1,7 @@
+#!/bin/bash
+# Fake ssh: "runs" the command locally on the pretend node; records which node it reached.
+host="" ; for a in "$@"; do case "$a" in root@*) host="${a#root@}" ;; esac; done
+cmd="${*: -1}"
+[[ " ${MOCK_SSH_DOWN:-} " == *" $host "* ]] && exit 255
+echo "ssh $host $cmd" >>"$MOCK_DIR/calls"
+MOCK_ON="$host" bash -c "$cmd"

@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "systemctl ${MOCK_ON:+[$MOCK_ON] }$*" >>"$MOCK_DIR/calls"
+exit 0

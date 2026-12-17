@@ -1,0 +1,2 @@
+#!/bin/bash
+printf 'Listing...\nlibc6/stable 2.41-2 amd64 [upgradable from: 2.41-1]\nproxmox-kernel-7.0/stable 7.0.15-1 amd64 [upgradable from: 7.0.14-33]\n'

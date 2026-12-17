@@ -1,0 +1,18 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: ShellCheck
+        run: shellcheck -x bin/* lib/common.sh install.sh uninstall.sh tests/smoke.sh tests/mock/*
+      - name: Smoke tests (pretend cluster, no Proxmox needed)
+        run: tests/smoke.sh
+      - name: systemd unit
+        run: systemd-analyze verify systemd/pve-ha-return.service 2>&1 | grep -v -e "not executable" -e "No such file" || true

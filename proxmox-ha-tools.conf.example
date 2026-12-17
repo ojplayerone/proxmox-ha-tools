@@ -1,0 +1,25 @@
+# /etc/proxmox-ha-tools.conf: settings for pve-safe-reboot, pve-ha-return and pve-rolling-update.
+# KEY=value, one per line. The file is parsed, never executed. Keep it identical on every node.
+
+# HA resources that can't live-migrate (PCI/GPU/USB passthrough, local-only disks) and their home
+# node. They are moved by stop/start before a reboot and returned afterwards. Space-separated.
+#PINNED="vm:100=pve1"
+PINNED=""
+
+# Where pinned resources wait while their node reboots. Empty = the first other online node.
+PARK_NODE=""
+
+# pve-ha-return: seconds the home node must be up before a resource returns, and when to give up.
+RETURN_DELAY=60
+RETURN_TIMEOUT=600
+
+# pve-rolling-update
+QUIET_HOURS="00-06"     # refuse to start in this window (backups, prune, GC). Empty = off.
+NODES=""                # update order, e.g. "pve2 pve3 pve1". Empty = all members; the local node always goes last.
+REBOOT="auto"           # auto = only after a newer kernel was installed; always; never
+HEALTH_TIMEOUT=600      # wait this long for a healthy cluster before each node, then stop
+REBOOT_TIMEOUT=900      # how long a node may take to come back
+SETTLE_SECONDS=120      # pause after each node so replication can catch up
+MOVE_TIMEOUT=300        # how long one relocation may take
+
+LOG="/var/log/proxmox-ha-tools.log"

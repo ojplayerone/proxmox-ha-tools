@@ -1,0 +1,65 @@
+#!/bin/bash
+# pve-ha-return: after this node has booted, bring its pinned HA resources home.
+#
+# Pinned resources (PINNED in /etc/proxmox-ha-tools.conf, e.g. "vm:100=pve1") can't live-migrate,
+# so HA failback is usually turned off for them (failback 0 in their HA rule) to stop HA bouncing
+# them around. This puts them back on their home node once it is a healthy cluster member again.
+# It runs from pve-ha-return.service at boot; it only ever touches resources whose home is this
+# node, and only moves a resource that is started somewhere else.
+#
+# Usage: pve-ha-return             dry run: show what would happen (default)
+#        pve-ha-return --apply     do it (the systemd unit runs this)
+set -uo pipefail
+here="$(dirname "$(readlink -f "$0")")"
+for lib in "$here/../lib/common.sh" /usr/local/lib/proxmox-ha-tools/common.sh; do [[ -r "$lib" ]] && break; done
+# shellcheck source=SCRIPTDIR/../lib/common.sh
+. "$lib"
+
+for arg in "$@"; do
+  case "$arg" in
+    --apply) APPLY=1 ;;
+    --version) echo "pve-ha-return $PHT_VERSION"; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $arg (try --help)" >&2; exit 2 ;;
+  esac
+done
+load_config
+need_root
+
+mine=()
+while read -r sid; do
+  [[ -n "$sid" && "$(pinned_home "$sid")" == "$SELF" ]] && mine+=("$sid")
+done < <(pinned_ids)
+if (( ${#mine[@]} == 0 )); then log "pve-ha-return: nothing pinned to $SELF"; exit 0; fi
+
+# ready: quorum, this node's LRM running, and every pinned resource of ours started somewhere
+ready() {
+  local sid st
+  quorate || return 1
+  st="$(lrm_state "$SELF")"
+  [[ "$st" == "active" || "$st" == "idle" ]] || return 1
+  for sid in "${mine[@]}"; do [[ "$(svc_state "$sid")" == "started" ]] || return 1; done
+}
+
+log "===== pve-ha-return on $SELF (apply=$APPLY): ${mine[*]} ====="
+if (( APPLY )); then
+  waited=0
+  until ready; do
+    (( waited >= RETURN_TIMEOUT )) && die "cluster or $SELF not ready after ${RETURN_TIMEOUT}s; leaving ${mine[*]} where they are"
+    sleep 10; waited=$((waited + 10))
+  done
+  away=0
+  for sid in "${mine[@]}"; do [[ "$(svc_node "$sid")" == "$SELF" ]] || away=1; done
+  (( away )) || { log "  everything is already home"; exit 0; }
+  log "  $SELF is ready; waiting ${RETURN_DELAY}s for it to settle"
+  sleep "$RETURN_DELAY"
+else
+  ready || log "  (the cluster or $SELF isn't ready yet: the service would wait up to ${RETURN_TIMEOUT}s)"
+fi
+
+for sid in "${mine[@]}"; do
+  if [[ "$(svc_node "$sid")" == "$SELF" ]]; then log "  $sid is already home"; continue; fi
+  move "$sid" "$SELF"
+done
+(( APPLY )) || log "Dry run only. Run again with --apply to do it."
+exit 0

@@ -1,0 +1,145 @@
+#!/bin/bash
+# pve-rolling-update: update a Proxmox VE HA cluster one node at a time, from any node.
+#
+# For each node (the one you run it on goes last):
+#   1. wait until the cluster is healthy: quorum, every member online, every HA resource settled,
+#      storage replication OK, no backup (vzdump) running
+#   2. apt full upgrade on that node
+#   3. only if a newer kernel was installed (REBOOT=auto): move its pinned resources away,
+#      reboot it, wait until it is back and every HA resource is started again, bring its pinned
+#      resources home, pause so replication can catch up
+#   4. stop at the first problem: it never touches the next node while something is wrong
+#
+# Usage: pve-rolling-update               dry run: show the plan, change nothing (default)
+#        pve-rolling-update --apply       do it
+# Settings: /etc/proxmox-ha-tools.conf (NODES, PINNED, QUIET_HOURS, REBOOT, timeouts).
+set -uo pipefail
+here="$(dirname "$(readlink -f "$0")")"
+for lib in "$here/../lib/common.sh" /usr/local/lib/proxmox-ha-tools/common.sh; do [[ -r "$lib" ]] && break; done
+# shellcheck source=SCRIPTDIR/../lib/common.sh
+. "$lib"
+
+for arg in "$@"; do
+  case "$arg" in
+    --apply) APPLY=1 ;;
+    --version) echo "pve-rolling-update $PHT_VERSION"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $arg (try --help)" >&2; exit 2 ;;
+  esac
+done
+load_config
+need_root
+
+# ---------------------------------------------------------------- order and pre-flight
+members=()
+while read -r n; do [[ -n "$n" ]] && members+=("$n"); done < <(cluster_nodes)
+(( ${#members[@]} > 0 )) || die "pvecm nodes lists no members: is this a Proxmox VE cluster node?"
+
+order=()
+if [[ -n "$NODES" ]]; then
+  self_listed=0
+  for n in $NODES; do
+    printf '%s\n' "${members[@]}" | grep -qxF "$n" || die "NODES lists '$n', which isn't a cluster member (${members[*]})"
+    if [[ "$n" == "$SELF" ]]; then self_listed=1; else order+=("$n"); fi
+  done
+  (( self_listed )) && order+=("$SELF")
+else
+  for n in "${members[@]}"; do [[ "$n" == "$SELF" ]] || order+=("$n"); done
+  order+=("$SELF")
+fi
+
+in_quiet_hours && die "it's inside QUIET_HOURS ($QUIET_HOURS, usually the backup window): run it later"
+for n in "${order[@]}"; do
+  [[ "$n" == "$SELF" ]] && continue
+  on "$n" true >/dev/null 2>&1 || die "can't ssh to root@$n non-interactively: fix node-to-node SSH first"
+done
+migrate_policy_ok || log "  note: datacenter.cfg has no 'ha: shutdown_policy=migrate', so a reboot won't move guests away first"
+
+log "===== pve-rolling-update on $SELF (order: ${order[*]}, reboot=$REBOOT, apply=$APPLY) ====="
+
+backup_running() {
+  local n
+  for n in "${members[@]}"; do on "$n" "pgrep -x vzdump >/dev/null" && return 0; done
+  return 1
+}
+
+wait_healthy() {   # checks at least once, even with HEALTH_TIMEOUT=0
+  local i
+  for ((i = 0; ; i += 10)); do
+    healthy quiet && return 0
+    (( i >= HEALTH_TIMEOUT )) && break
+    (( i == 0 )) && log "  waiting up to ${HEALTH_TIMEOUT}s for the cluster to be healthy"
+    sleep 10
+  done
+  healthy || true   # log the reasons
+  return 1
+}
+
+node_back() { on "$1" "systemctl is-active -q pve-cluster pve-ha-lrm" >/dev/null 2>&1; }
+all_settled() { [[ -z "$(unsettled)" ]]; }
+
+return_pinned() {
+  local node="$1" sid
+  while read -r sid; do
+    [[ -n "$sid" && "$(pinned_home "$sid")" == "$node" ]] && move "$sid" "$node"
+  done < <(pinned_ids)
+}
+
+# ---------------------------------------------------------------- one node at a time
+for n in "${order[@]}"; do
+  log "--- $n ---"
+  if (( APPLY )); then
+    wait_healthy || die "cluster not healthy before $n (waited ${HEALTH_TIMEOUT}s): fix it first"
+  else
+    healthy || log "  (with --apply it would wait up to ${HEALTH_TIMEOUT}s for this, then stop)"
+  fi
+  backup_running && die "a backup (vzdump) is running: try again later"
+
+  if (( APPLY )); then
+    log "  apt-get update + dist-upgrade on $n"
+    on "$n" "apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade" \
+      || die "apt upgrade failed on $n"
+  else
+    count="$(on "$n" "apt list --upgradable 2>/dev/null | grep -c /" 2>/dev/null || true)"
+    plan "upgrade $n (${count:-?} packages listed as upgradable; the list is as fresh as the node's last apt update)"
+  fi
+
+  case "$REBOOT" in
+    never)  log "  REBOOT=never: not rebooting"; continue ;;
+    always) log "  REBOOT=always: rebooting" ;;
+    auto)
+      if needs_reboot "$n"; then log "  a newer kernel is installed: reboot needed"
+      elif (( APPLY )); then log "  no new kernel: no reboot needed"; continue
+      else plan "reboot $n only if the upgrade installs a newer kernel (none pending right now)"; continue
+      fi ;;
+  esac
+
+  evacuate_pinned "$n"
+
+  if [[ "$n" == "$SELF" ]]; then
+    if (( APPLY )); then
+      log "  rebooting $SELF (this node, last) now. HA moves its guests; pve-ha-return.service brings pinned ones home."
+      systemctl reboot
+      exit 0
+    fi
+    plan "reboot $SELF (this node, last); pve-ha-return.service brings its pinned resources home"
+    continue
+  fi
+
+  if (( APPLY )); then
+    log "  rebooting $n"
+    on "$n" "systemctl reboot" || true
+    sleep 60
+    wait_for "$REBOOT_TIMEOUT" "$n back online" node_back "$n"
+    wait_for "$REBOOT_TIMEOUT" "every cluster member online" all_members_online
+    return_pinned "$n"
+    wait_for "$REBOOT_TIMEOUT" "every HA resource settled" all_settled
+    log "  $n done: running kernel $(on "$n" 'uname -r')"
+    log "  pausing ${SETTLE_SECONDS}s so replication can catch up"
+    sleep "$SETTLE_SECONDS"
+  else
+    plan "reboot $n, wait for it (up to ${REBOOT_TIMEOUT}s), bring its pinned resources home, pause ${SETTLE_SECONDS}s"
+  fi
+done
+
+if (( APPLY )); then log "===== pve-rolling-update finished ====="; else log "Dry run only. Run again with --apply to do it."; fi
