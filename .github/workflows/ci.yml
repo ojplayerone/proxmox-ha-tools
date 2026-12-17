@@ -9,7 +9,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: ShellCheck
         run: shellcheck -x bin/* lib/common.sh install.sh uninstall.sh tests/smoke.sh tests/mock/*
       - name: Smoke tests (pretend cluster, no Proxmox needed)

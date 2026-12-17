@@ -1,5 +1,9 @@
 # proxmox-ha-tools
 
+[![CI](https://github.com/ojplayerone/proxmox-ha-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/ojplayerone/proxmox-ha-tools/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Proxmox VE 8 | 9](https://img.shields.io/badge/Proxmox%20VE-8%20%7C%209-E57000?logo=proxmox&logoColor=white)
+
 **Reboot and update a Proxmox VE HA cluster without babysitting it.** Three small Bash tools for the parts Proxmox HA leaves to you:
 
 | Tool | What it does |
