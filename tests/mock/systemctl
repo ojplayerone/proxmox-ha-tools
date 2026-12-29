@@ -1,3 +1,8 @@
 #!/bin/bash
+if [[ "$*" == *pve-rolling-update-run* ]]; then
+  case "$1" in is-active) [[ -n "${MOCK_RUNNING:-}" ]]; exit ;; show) echo 0; exit ;; esac
+fi
 echo "systemctl ${MOCK_ON:+[$MOCK_ON] }$*" >>"$MOCK_DIR/calls"
+# A reboot over ssh: the node still answers MOCK_SLOW more times (it moves its guests), then it restarts.
+[[ "$1" == reboot && -n "${MOCK_ON:-}" ]] && echo "${MOCK_SLOW:-0}" >"$MOCK_DIR/rebooting-$MOCK_ON"
 exit 0

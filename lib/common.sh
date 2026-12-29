@@ -7,7 +7,7 @@
 # earlier version of these scripts rebooted the same node three times because a loop variable
 # leaked out of a helper.
 
-PHT_VERSION="1.0.0"
+PHT_VERSION="1.1.0"
 PHT_CONFIG="${PHT_CONFIG:-/etc/proxmox-ha-tools.conf}"
 PVE_DIR="${PHT_PVE_DIR:-/etc/pve}"          # overridable for tests only
 BOOT_DIR="${PHT_BOOT_DIR:-/boot}"           # overridable for tests only
@@ -187,6 +187,9 @@ migrate_policy_ok() { grep -Eq '^ha:.*shutdown_policy=migrate' "$PVE_DIR/datacen
 needs_reboot() {
   on "$1" "r=\$(uname -r); n=\$(ls -1 $BOOT_DIR/vmlinuz-*-pve 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -1); [ -n \"\$n\" ] && [ \"\$r\" != \"\$n\" ]"
 }
+
+# boot_id <node>: a random id that the kernel makes at every boot, so a new one proves a real restart
+boot_id() { on "$1" "cat /proc/sys/kernel/random/boot_id" 2>/dev/null; }
 
 in_quiet_hours() {
   [[ "$QUIET_HOURS" =~ ^([0-9]{1,2})-([0-9]{1,2})$ ]] || return 1

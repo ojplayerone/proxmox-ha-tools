@@ -30,6 +30,22 @@ done
 load_config
 need_root
 
+# With --apply the work runs as a systemd unit. Closing the terminal can't stop it halfway: the web shell, for example,
+# dies as soon as the node that serves the page restarts.
+UNIT=pve-rolling-update-run
+if (( APPLY )) && [[ -z "${PHT_DETACHED:-}" ]]; then
+  systemctl is-active -q "$UNIT" && die "it is already running. Follow it with: tail -f $LOG"
+  touch "$LOG" || die "can't write $LOG"
+  first=$(( $(wc -l <"$LOG") + 1 ))
+  systemd-run --quiet --collect --unit="$UNIT" --setenv=PHT_DETACHED=1 "$(readlink -f "$0")" --apply \
+    || die "systemd-run could not start the update"
+  echo "The update runs in the background. You can close this window; follow it again with: tail -f $LOG"
+  pid="$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)"
+  if [[ "${pid:-0}" -gt 0 ]]; then tail -n "+$first" -f --pid="$pid" "$LOG"; else sleep 1; tail -n "+$first" "$LOG"; fi
+  ! grep -q ' STOP: ' < <(tail -n "+$first" "$LOG")
+  exit
+fi
+
 # ---------------------------------------------------------------- order and pre-flight
 members=()
 while read -r n; do [[ -n "$n" ]] && members+=("$n"); done < <(cluster_nodes)
@@ -39,7 +55,7 @@ order=()
 if [[ -n "$NODES" ]]; then
   self_listed=0
   for n in $NODES; do
-    printf '%s\n' "${members[@]}" | grep -qxF "$n" || die "NODES lists '$n', which isn't a cluster member (${members[*]})"
+    grep -qxF "$n" < <(printf '%s\n' "${members[@]}") || die "NODES lists '$n', which isn't a cluster member (${members[*]})"
     if [[ "$n" == "$SELF" ]]; then self_listed=1; else order+=("$n"); fi
   done
   (( self_listed )) && order+=("$SELF")
@@ -75,7 +91,13 @@ wait_healthy() {   # checks at least once, even with HEALTH_TIMEOUT=0
   return 1
 }
 
-node_back() { on "$1" "systemctl is-active -q pve-cluster pve-ha-lrm" >/dev/null 2>&1; }
+# node_back <node> <boot id before>: it really restarted, and its cluster services are up. The id matters: a node that is
+# still moving its guests away answers like a healthy one, sometimes for minutes, before it goes down.
+node_back() {
+  local id
+  id="$(boot_id "$1")"
+  [[ -n "$id" && "$id" != "$2" ]] && on "$1" "systemctl is-active -q pve-cluster pve-ha-lrm" >/dev/null 2>&1
+}
 all_settled() { [[ -z "$(unsettled)" ]]; }
 
 return_pinned() {
@@ -127,13 +149,16 @@ for n in "${order[@]}"; do
   fi
 
   if (( APPLY )); then
+    before="$(boot_id "$n")"
+    [[ -n "$before" ]] || die "can't read the boot id of $n, so a restart could not be verified"
     log "  rebooting $n"
     on "$n" "systemctl reboot" || true
     sleep 60
-    wait_for "$REBOOT_TIMEOUT" "$n back online" node_back "$n"
+    wait_for "$REBOOT_TIMEOUT" "$n restarted and back online" node_back "$n" "$before"
     wait_for "$REBOOT_TIMEOUT" "every cluster member online" all_members_online
     return_pinned "$n"
     wait_for "$REBOOT_TIMEOUT" "every HA resource settled" all_settled
+    needs_reboot "$n" && die "$n restarted, but not into its newest kernel"
     log "  $n done: running kernel $(on "$n" 'uname -r')"
     log "  pausing ${SETTLE_SECONDS}s so replication can catch up"
     sleep "$SETTLE_SECONDS"

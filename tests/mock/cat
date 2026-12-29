@@ -1,0 +1,10 @@
+#!/bin/bash
+# Only the boot id is fake; everything else is the real cat.
+[[ "$1" == /proc/sys/kernel/random/boot_id && -n "${MOCK_ON:-}" ]] || exec /bin/cat "$@"
+f="$MOCK_DIR/rebooting-$MOCK_ON"
+if [[ -e "$f" ]]; then
+  left="$(<"$f")"
+  if (( left > 0 )); then echo $((left - 1)) >"$f"
+  else rm "$f"; touch "$MOCK_DIR/restarted-$MOCK_ON"; echo "restarted $MOCK_ON" >>"$MOCK_DIR/calls"; fi
+fi
+if [[ -e "$MOCK_DIR/restarted-$MOCK_ON" ]]; then echo "new-$MOCK_ON"; else echo "old-$MOCK_ON"; fi

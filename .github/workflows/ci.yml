@@ -14,5 +14,10 @@ jobs:
         run: shellcheck -x bin/* lib/common.sh install.sh uninstall.sh tests/smoke.sh tests/mock/*
       - name: Smoke tests (pretend cluster, no Proxmox needed)
         run: tests/smoke.sh
+      - name: The background run with a real systemd (stops at once - this is no cluster)
+        run: |
+          code=0; out=$(sudo bin/pve-rolling-update --apply) || code=$?
+          echo "$out"
+          test "$code" = 1 && grep -q "close this window" <<<"$out" && grep -q "STOP: .*lists no members" <<<"$out"
       - name: systemd unit
         run: systemd-analyze verify systemd/pve-ha-return.service 2>&1 | grep -v -e "not executable" -e "No such file" || true
