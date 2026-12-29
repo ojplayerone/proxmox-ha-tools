@@ -89,7 +89,7 @@ pve-ha-return                  # what would come home to this node
 pve-ha-return --apply          # bring them home now (the service does this at boot)
 
 pve-rolling-update             # plan for the whole cluster
-pve-rolling-update --apply     # do it; stops at the first problem
+pve-rolling-update --apply     # do it in the background; stops at the first problem, closing the window is fine
 ```
 
 Everything is logged to the terminal and to `LOG`.

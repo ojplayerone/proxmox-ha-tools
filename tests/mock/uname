@@ -1,2 +1,5 @@
 #!/bin/bash
-echo "${MOCK_KERNEL:-7.0.14-33-pve}"
+# A restarted node runs its newest kernel, unless MOCK_OLD_KERNEL is set.
+if [[ -n "${MOCK_ON:-}" && -e "$MOCK_DIR/restarted-$MOCK_ON" && -z "${MOCK_OLD_KERNEL:-}" ]]; then
+  basename -a "$PHT_BOOT_DIR"/vmlinuz-*-pve | sed 's/^vmlinuz-//' | sort -V | tail -1
+else echo "${MOCK_KERNEL:-7.0.14-33-pve}"; fi

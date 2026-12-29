@@ -4,7 +4,7 @@
 # No Proxmox needed. Run: tests/smoke.sh
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-export PATH="$ROOT/tests/mock:$PATH" PHT_TEST=1
+export PATH="$ROOT/tests/mock:$PATH" PHT_TEST=1 PHT_DETACHED=1
 pass=0 fail=0
 
 ok()   { pass=$((pass + 1)); echo "ok   $1"; }
@@ -65,7 +65,7 @@ run pve-safe-reboot
 cluster pve1 pve1 pve2 pve3
 conf 'PINNED="vm:100=pve1"'; svc vm:100 pve1; svc ct:200 pve1
 run pve-safe-reboot
-[[ $RC == 0 ]] && has "$OUT" "would: relocating vm:100 -> pve2" && ! calls | grep -Eq 'crm-command|systemctl|apt-get' && ok "safe-reboot dry run: plans, changes nothing" || bad "safe-reboot dry run: plans, changes nothing"
+[[ $RC == 0 ]] && has "$OUT" "would: relocating vm:100 -> pve2" && ! grep -Eq 'crm-command|systemctl|apt-get' < <(calls) && ok "safe-reboot dry run: plans, changes nothing" || bad "safe-reboot dry run: plans, changes nothing"
 
 run pve-safe-reboot --apply
 c="$(calls)"
@@ -112,7 +112,7 @@ run pve-ha-return --apply
 # ---------------------------------------------------------------- pve-rolling-update
 cluster pve1 pve1 pve2 pve3
 run pve-rolling-update
-[[ $RC == 0 ]] && has "$OUT" "order: pve2 pve3 pve1" && ! calls | grep -Eq 'crm-command|systemctl|apt-get' && ok "rolling dry run: local node last, nothing changed" || bad "rolling dry run: local node last, nothing changed"
+[[ $RC == 0 ]] && has "$OUT" "order: pve2 pve3 pve1" && ! grep -Eq 'crm-command|systemctl|apt-get' < <(calls) && ok "rolling dry run: local node last, nothing changed" || bad "rolling dry run: local node last, nothing changed"
 
 cluster pve2 pve1 pve2 pve3
 conf 'NODES="pve3 pve2 pve1"'
@@ -162,6 +162,33 @@ if [[ $RC == 0 ]] && has "$c" "systemctl [10.9.9.2] reboot" && has "$c" "systemc
    && (( $(line "systemctl [10.9.9.3] reboot") < $(grep -nx "systemctl reboot" <<<"$c" | cut -d: -f1) )); then
   ok "rolling --apply with a new kernel: park pinned VM, reboot, bring it home, next node, local node last"
 else bad "rolling --apply with a new kernel: park pinned VM, reboot, bring it home, next node, local node last"; echo "$c" | sed 's/^/     c| /'; fi
+
+# A node that moves its guests first still answers for a while after "reboot": that is not "back online".
+cluster pve1 pve1 pve2 pve3
+touch "$PHT_BOOT_DIR/vmlinuz-7.0.15-1-pve"
+MOCK_SLOW=5 run pve-rolling-update --apply
+c="$(calls)"
+[[ $RC == 0 ]] && has "$OUT" "pve2 done: running kernel 7.0.15-1-pve" \
+  && (( $(line "restarted 10.9.9.2") < $(line "apt-get [10.9.9.3] update") )) \
+  && ok "rolling: waits for the real restart, not for a node that still answers" || bad "rolling: waits for the real restart, not for a node that still answers"
+
+cluster pve1 pve1 pve2 pve3
+conf 'REBOOT_TIMEOUT=60'
+touch "$PHT_BOOT_DIR/vmlinuz-7.0.15-1-pve"
+MOCK_SLOW=999 run pve-rolling-update --apply
+[[ $RC == 1 ]] && has "$OUT" "pve2 restarted and back online" && ! has "$(calls)" "apt-get [10.9.9.3]" && ok "rolling: stops if a node never restarts" || bad "rolling: stops if a node never restarts"
+
+cluster pve1 pve1 pve2 pve3
+touch "$PHT_BOOT_DIR/vmlinuz-7.0.15-1-pve"
+MOCK_OLD_KERNEL=1 run pve-rolling-update --apply
+[[ $RC == 1 ]] && has "$OUT" "not into its newest kernel" && ! has "$(calls)" "apt-get [10.9.9.3]" && ok "rolling: stops if a node comes back with the old kernel" || bad "rolling: stops if a node comes back with the old kernel"
+
+cluster pve1 pve1 pve2
+PHT_DETACHED="" run pve-rolling-update --apply
+c="$(calls)"
+[[ $RC == 0 ]] && has "$c" "systemd-run" && has "$c" "PHT_DETACHED=1" && has "$OUT" "close this window" && ! has "$c" "apt-get" && ok "rolling --apply: runs as a systemd unit" || bad "rolling --apply: runs as a systemd unit"
+MOCK_RUNNING=1 PHT_DETACHED="" run pve-rolling-update --apply
+[[ $RC == 1 ]] && has "$OUT" "already running" && ok "rolling --apply: refuses to run twice" || bad "rolling --apply: refuses to run twice"
 
 cluster pve1 pve1 pve2
 conf 'REBOOT="never"'
